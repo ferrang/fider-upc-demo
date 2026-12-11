@@ -11,6 +11,7 @@ import (
 	"github.com/getfider/fider/app/models/entity"
 	"github.com/getfider/fider/app/models/enum"
 	"github.com/getfider/fider/app/models/query"
+	"github.com/getfider/fider/app/pkg/ainote"
 	"github.com/getfider/fider/app/pkg/bus"
 	"github.com/getfider/fider/app/pkg/env"
 	"github.com/getfider/fider/app/pkg/web"
@@ -228,9 +229,67 @@ func SetResponse() web.HandlerFunc {
 			return c.Failure(err)
 		}
 
+		// AI note for voters
+		listVotes := &query.ListPostVotes{PostID: getPost.Result.ID, IncludeEmail: true}
+		if err := bus.Dispatch(c, listVotes); err != nil {
+			return c.Failure(err)
+		}
+		getComments := &query.GetCommentsByPost{Post: getPost.Result}
+		if err := bus.Dispatch(c, getComments); err != nil {
+			return c.Failure(err)
+		}
+		for _, vote := range listVotes.Result {
+			note, err := ainote.Generate(getPost.Result, getComments.Result, vote.User.Name, vote.User.Email)
+			if err != nil {
+				return c.Failure(err)
+			}
+			bus.Publish(c, &cmd.SendMail{
+				From:         dto.Recipient{Name: c.User().Name},
+				To:           []dto.Recipient{dto.NewRecipient(vote.User.Name, vote.User.Email, dto.Props{})},
+				TemplateName: "ai_note",
+				Props: dto.Props{
+					"title":    getPost.Result.Title,
+					"siteName": c.Tenant().Name,
+					"note":     note,
+				},
+			})
+		}
+
 		c.Enqueue(tasks.NotifyAboutStatusChange(getPost.Result, prevStatus))
 
 		return c.Ok(web.Map{})
+	}
+}
+
+// GetAINote returns the AI note of a post, so it can be shown on the post page
+func GetAINote() web.HandlerFunc {
+	return func(c *web.Context) error {
+		number, err := c.ParamAsInt("number")
+		if err != nil {
+			return c.NotFound()
+		}
+
+		getPost := &query.GetPostByNumber{Number: number}
+		if err := bus.Dispatch(c, getPost); err != nil {
+			return c.Failure(err)
+		}
+
+		getComments := &query.GetCommentsByPost{Post: getPost.Result}
+		if err := bus.Dispatch(c, getComments); err != nil {
+			return c.Failure(err)
+		}
+
+		name, email := "visitante", ""
+		if c.User() != nil {
+			name, email = c.User().Name, c.User().Email
+		}
+
+		note, err := ainote.Generate(getPost.Result, getComments.Result, name, email)
+		if err != nil {
+			return c.Failure(err)
+		}
+
+		return c.Ok(web.Map{"note": note})
 	}
 }
 

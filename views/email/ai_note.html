@@ -1,0 +1,11 @@
+{{define "subject"}}[{{ .siteName }}] {{ .title }}{{end}}
+
+{{define "body"}}
+<tr>
+  <td style="padding:20px 30px 30px 30px;">
+    <div style="margin:0;">
+      {{ .note | html }}
+    </div>
+  </td>
+</tr>
+{{end}}
